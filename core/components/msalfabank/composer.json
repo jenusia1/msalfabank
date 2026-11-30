@@ -1,0 +1,28 @@
+{
+  "name": "jenusia1/msalfabank",
+  "description": "msAlfaBank — интернет-эквайринг Альфа-Банка для MODX Revolution 2 и miniShop2",
+  "type": "modx-extra",
+  "license": "GPL-2.0-or-later",
+  "authors": [
+    {
+      "name": "jenusia1",
+      "homepage": "https://github.com/jenusia1"
+    }
+  ],
+  "require": {
+    "php": ">=7.4"
+  },
+  "autoload": {
+    "psr-4": {
+      "MsAlfaBank\\": "src/"
+    }
+  },
+  "config": {
+    "platform": {
+      "php": "7.4.33"
+    },
+    "sort-packages": true
+  },
+  "minimum-stability": "stable",
+  "prefer-stable": true
+}

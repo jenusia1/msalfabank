@@ -1,0 +1,16 @@
+# IDE
+/.idea/
+/.vscode/
+
+# Собранные transport-пакеты (если modxbuilder/ лежит внутри сайта)
+/core/packages/
+
+# Инструменты разработки в корне репозитория: в пакет не едут.
+# core/components/msalfabank/vendor/ НЕ игнорируется: автозагрузчик едет в пакет.
+/vendor/
+/composer.lock
+/.phpunit.result.cache
+
+# Локальный мусор
+*.log
+.DS_Store

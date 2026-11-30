@@ -1,0 +1,25 @@
+{
+  "name": "jenusia1/msalfabank-dev",
+  "description": "Инструменты разработки msAlfaBank: тесты без поднятия MODX",
+  "type": "project",
+  "license": "GPL-2.0-or-later",
+  "require-dev": {
+    "phpunit/phpunit": "^9.6"
+  },
+  "autoload-dev": {
+    "psr-4": {
+      "MsAlfaBank\\Tests\\": "tests/"
+    },
+    "files": [
+      "core/components/msalfabank/vendor/autoload.php"
+    ]
+  },
+  "config": {
+    "platform": {
+      "php": "7.4.33"
+    },
+    "sort-packages": true
+  },
+  "minimum-stability": "stable",
+  "prefer-stable": true
+}

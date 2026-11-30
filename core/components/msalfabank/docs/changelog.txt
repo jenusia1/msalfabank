@@ -1,0 +1,11 @@
+1.0.0-beta1
+==============
+- FEATURE: оплата заказа miniShop2 на платёжной странице Альфа-Банка (карта, СБП, «Подели», Alfa Pay — набор задаётся в личном кабинете банка). Одностадийная (register.do) и двухстадийная (registerPreAuth.do) оплата; обработчик оплаты msAlfaBankPaymentHandler регистрируется в miniShop2 при установке.
+- FEATURE: приём callback-уведомлений банка — assets/components/msalfabank/notification.php. Статус оплаты и заказа меняет только уведомление с верной подписью (HMAC-SHA256 или RSA), встречного запроса к банку нет. Повтор уведомления операцию дважды не применяет.
+- FEATURE: таблица попыток оплаты msalfabank_payments. Номер заказа в банке — номер заказа, у повторных попыток с «/попыткой» (BS2611-2/2). При удалении пакета таблица остаётся.
+- FEATURE: повторный переход к оплате — новая регистрация в банке или, по настройке msalfabank_reuse_payment_url, прежняя ссылка после проверки статуса заказа в банке.
+- FEATURE: максимальная сумма заказа msalfabank_max_amount (например, лимит «Подели»): заказ дороже не регистрируется в банке, покупатель видит просьбу выбрать другой способ оплаты.
+- FEATURE: возврат, отмена и списание холда — методы refund(), reverse(), deposit() сервиса MsAlfaBank\Service.
+- FEATURE: корзина для чека кассы, подключённой в кабинете банка (msalfabank_send_cart и настройки чека).
+- FEATURE: расширение — свой класс сервиса (msalfabank_service_class, msalfabank_service_file), protected-методы, события msAlfaBankOnBeforeRegister и msAlfaBankOnPaymentStatus.
+- FEATURE: подробный лог запросов к банку (msalfabank_debug) без пароля и контактов покупателя.

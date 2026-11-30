@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<model package="msalfabank" baseClass="xPDOObject" platform="mysql" defaultEngine="InnoDB" version="1.1">
+    <!-- Попытка оплаты заказа в Альфа-Банке: у каждой регистрации в банке свои md_order и order_number -->
+    <object class="msAlfaBankPayment" table="msalfabank_payments" extends="xPDOSimpleObject">
+        <field key="order_id" dbtype="int" precision="10" attributes="unsigned" phptype="integer" null="false" default="0"/>
+        <field key="md_order" dbtype="varchar" precision="36" phptype="string" null="false" default=""/>
+        <field key="order_number" dbtype="varchar" precision="36" phptype="string" null="false" default=""/>
+        <field key="amount" dbtype="int" precision="10" attributes="unsigned" phptype="integer" null="false" default="0"/>
+        <field key="form_url" dbtype="varchar" precision="512" phptype="string" null="false" default=""/>
+        <field key="status" dbtype="varchar" precision="20" phptype="string" null="false" default="registered"/>
+        <field key="created_at" dbtype="datetime" phptype="datetime" null="true"/>
+        <field key="updated_at" dbtype="datetime" phptype="datetime" null="true"/>
+
+        <index alias="order_id" name="order_id" primary="false" unique="false" type="BTREE">
+            <column key="order_id" length="" collation="A" null="false"/>
+        </index>
+        <index alias="md_order" name="md_order" primary="false" unique="true" type="BTREE">
+            <column key="md_order" length="" collation="A" null="false"/>
+        </index>
+        <index alias="order_number" name="order_number" primary="false" unique="true" type="BTREE">
+            <column key="order_number" length="" collation="A" null="false"/>
+        </index>
+
+        <aggregate alias="Order" class="msOrder" local="order_id" foreign="id" cardinality="one" owner="foreign"/>
+    </object>
+</model>

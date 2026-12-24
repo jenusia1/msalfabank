@@ -34,13 +34,23 @@ msAlfaBank — интернет-эквайринг Альфа-Банка для 
   $msAlfaBank->reverse($order);
   $msAlfaBank->deposit($order, $amountKopecks);
 Каждый возвращает ['ok' => bool, 'error' => string]. getInstance() учитывает свой класс сайта.
+Возвращать можно частями; сумма возврата хранится в msalfabank_payments.refunded_amount.
+
+Как учитывается оплата
+Уведомление об оплате пакет проверяет встречным запросом в банк (getOrderStatusExtended.do):
+деньги списаны, сумма и валюта сходятся. Заказ становится оплаченным, только если он ждёт
+оплаты (msalfabank_payable_statuses), оплачено не меньше суммы заказа и других оплат по нему нет.
+Всё остальное — ошибка в журнале MODX с префиксом [msAlfaBank]; заказ не меняется.
+Если статус заказа не сменился, банк получает FAIL и повторяет уведомление.
+Статусы попытки в msalfabank_payments: registered, paid, declined, reversed, refunded,
+partially_refunded, attention (банк подтвердил другую сумму или валюту — сверить с кабинетом).
 
 Расширение
 1. Свой класс сервиса: наследник MsAlfaBank\Service. Настройки: msalfabank_service_class —
    полное имя класса, msalfabank_service_file — путь к его файлу (пусто, если класс
    загружает автозагрузчик сайта). Методы protected: makeOrderNumber, getRegisterParams,
-   getReturnUrl, getOrderBundle, makeCartItem, getCustomerDetails, markPaid, markReversed,
-   changeStatus и др. Пример — файл {core_path}components/mysite/alfabank.php:
+   getReturnUrl, getOrderBundle, makeCartItem, getCustomerDetails, acceptPayment, settleOrder,
+   markReversed, changeStatus и др. Пример — файл {core_path}components/mysite/alfabank.php:
      class MySiteAlfaBank extends \MsAlfaBank\Service
      {
          protected function getReturnUrl(msOrder $order, string $pageSetting): string { ... }
@@ -54,7 +64,10 @@ msAlfaBank — интернет-эквайринг Альфа-Банка для 
      params (запрос register.do). Изменить запрос: $modx->event->returnedValues['params'] = $params;
      запретить оплату: $modx->event->output('Текст для покупателя');
    - msAlfaBankOnPaymentStatus — после смены статуса оплаты и статуса заказа. Параметры:
-     payment (msAlfaBankPayment), order (msOrder), status (paid, reversed, refunded, declined).
+     payment (msAlfaBankPayment), order (msOrder), status — статус попытки (paid, declined,
+     reversed, refunded, partially_refunded, attention) или решение по заказу после оплаты:
+     duplicate (вторая оплата заказа), underpaid (оплачено меньше суммы заказа),
+     wrong_status (заказ не ждёт оплаты). Для них статус заказа не меняется.
 
 «Подели»
 Кнопка «Подели» появляется на платёжной странице банка, если сервис подключён к мерчанту.

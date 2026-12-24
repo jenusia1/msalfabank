@@ -47,6 +47,10 @@ class Client
      */
     public function request(string $method, array $params): array
     {
+        if (stripos($this->url, 'https://') !== 0) {
+            /* по http логин и пароль ушли бы открытым текстом */
+            return ['ok' => false, 'httpCode' => 0, 'body' => [], 'error' => 'адрес шлюза не https'];
+        }
         $params = array_merge(['userName' => $this->userName, 'password' => $this->password], $params);
         $fields = [];
         foreach ($params as $key => $value) {

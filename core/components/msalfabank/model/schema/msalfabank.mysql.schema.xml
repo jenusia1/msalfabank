@@ -6,6 +6,8 @@
         <field key="md_order" dbtype="varchar" precision="36" phptype="string" null="false" default=""/>
         <field key="order_number" dbtype="varchar" precision="36" phptype="string" null="false" default=""/>
         <field key="amount" dbtype="int" precision="10" attributes="unsigned" phptype="integer" null="false" default="0"/>
+        <!-- Возвращено покупателю всего, коп. (1.0.0-beta2) -->
+        <field key="refunded_amount" dbtype="int" precision="10" attributes="unsigned" phptype="integer" null="false" default="0"/>
         <field key="form_url" dbtype="varchar" precision="512" phptype="string" null="false" default=""/>
         <field key="status" dbtype="varchar" precision="20" phptype="string" null="false" default="registered"/>
         <field key="created_at" dbtype="datetime" phptype="datetime" null="true"/>

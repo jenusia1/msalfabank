@@ -13,6 +13,7 @@ $xpdo_meta_map['msAlfaBankPayment'] = [
         'md_order' => '',
         'order_number' => '',
         'amount' => 0,
+        'refunded_amount' => 0,
         'form_url' => '',
         'status' => 'registered',
         'created_at' => null,
@@ -42,6 +43,14 @@ $xpdo_meta_map['msAlfaBankPayment'] = [
             'default' => '',
         ],
         'amount' => [
+            'dbtype' => 'int',
+            'precision' => '10',
+            'attributes' => 'unsigned',
+            'phptype' => 'integer',
+            'null' => false,
+            'default' => 0,
+        ],
+        'refunded_amount' => [
             'dbtype' => 'int',
             'precision' => '10',
             'attributes' => 'unsigned',

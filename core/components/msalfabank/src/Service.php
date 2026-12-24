@@ -27,6 +27,12 @@ class Service
     public const STATUS_DECLINED = 'declined';
     public const STATUS_REVERSED = 'reversed';
     public const STATUS_REFUNDED = 'refunded';
+    public const STATUS_PARTIALLY_REFUNDED = 'partially_refunded';
+    /** Банк сообщил об оплате, но сумма или валюта не сходятся с попыткой: разобрать вручную */
+    public const STATUS_ATTENTION = 'attention';
+
+    /** Попытки, по которым деньги покупателя дошли до магазина */
+    protected const PAID_STATUSES = [self::STATUS_PAID, self::STATUS_PARTIALLY_REFUNDED, self::STATUS_REFUNDED];
 
     /** Предмет расчёта «услуга» для позиции доставки в корзине банка */
     protected const PAYMENT_OBJECT_SERVICE = 4;
@@ -34,6 +40,10 @@ class Service
     protected const URL_REUSE_MARGIN = 60;
     /** orderStatus банка: заказ зарегистрирован, не оплачен */
     protected const BANK_STATUS_REGISTERED = 0;
+    /** orderStatus банка: сумма заблокирована (двухстадийная оплата) */
+    protected const BANK_STATUS_APPROVED = 1;
+    /** orderStatus банка: сумма списана */
+    protected const BANK_STATUS_DEPOSITED = 2;
     /** orderStatus банка: авторизация отклонена */
     protected const BANK_STATUS_DECLINED = 6;
 
@@ -108,8 +118,8 @@ class Service
 
     /**
      * Ссылка на платёжную страницу банка. Каждый переход к оплате регистрирует заказ в банке
-     * заново; с настройкой reuse_payment_url отдаётся ссылка прошлой попытки, если банк
-     * подтвердил, что по ней ещё можно платить.
+     * заново, прежние неоплаченные формы закрываются; с настройкой reuse_payment_url отдаётся
+     * ссылка прошлой попытки, если банк подтвердил, что по ней ещё можно платить.
      *
      * @return array{ok: bool, url: string, error: string}
      */
@@ -127,6 +137,10 @@ class Service
         $amount = $this->toKopecks($order->get('cost'));
         if ($this->getOption('reuse_payment_url') && ($payment = $this->findReusablePayment($order, $amount))) {
             return ['ok' => true, 'url' => $payment->get('form_url'), 'error' => ''];
+        }
+        $error = $this->closePreviousForms($order);
+        if ($error !== '') {
+            return $this->fail($error) + ['url' => ''];
         }
 
         $params = $this->getRegisterParams($order, $this->makeOrderNumber($order), $amount);
@@ -176,34 +190,41 @@ class Service
     /**
      * Уведомление банка об операции по заказу. Статус меняется только по уведомлению
      * с верной подписью: без неё покупатель мог бы сам «оплатить» свой заказ запросом.
+     * Оплату и возврат пакет перед учётом подтверждает встречным запросом в банк.
      *
      * @param array $params параметры запроса банка (mdOrder, orderNumber, operation, status, checksum…)
-     * @return bool true — уведомление принято и банку отвечаем 200, повторять его не нужно
+     * @return bool true — уведомление принято и банку отвечаем 200, повторять его не нужно;
+     *              false — банку FAIL, он повторит уведомление (нет подписи, банк не ответил
+     *              на встречный запрос, статус заказа не сменился)
      */
     public function handleNotification(array $params): bool
     {
         $mdOrder = (string)($params['mdOrder'] ?? '');
+        $logId = BankCheck::forLog($mdOrder);
         $signature = $this->getSignature();
         if (!$signature->isConfigured()) {
-            $this->log(modX::LOG_LEVEL_ERROR, "уведомление {$mdOrder} не обработано: не задан ключ подписи");
+            $this->log(modX::LOG_LEVEL_ERROR, "уведомление {$logId} не обработано: не задан ключ подписи");
             return false;
         }
         if (!$signature->verify($params)) {
-            $this->log(modX::LOG_LEVEL_ERROR, "уведомление {$mdOrder} отклонено: неверная подпись");
+            $this->log(modX::LOG_LEVEL_ERROR, "уведомление {$logId} отклонено: неверная подпись");
             return false;
         }
 
         /** @var msAlfaBankPayment|null $payment */
-        $payment = $mdOrder !== ''
+        $payment = BankCheck::isMdOrder($mdOrder)
             ? $this->modx->getObject('msAlfaBankPayment', ['md_order' => $mdOrder], false)
             : null;
         if (!$payment || $payment->get('order_number') !== (string)($params['orderNumber'] ?? '')) {
-            $this->log(modX::LOG_LEVEL_ERROR, "уведомление {$mdOrder}: оплата не найдена на сайте");
+            $this->log(modX::LOG_LEVEL_ERROR, "уведомление {$logId}: оплата не найдена на сайте");
             return true;
         }
 
         $operation = (string)($params['operation'] ?? '');
-        $this->debug("уведомление {$mdOrder}: {$operation}, status " . ($params['status'] ?? ''));
+        $this->debug(
+            "уведомление {$mdOrder}: " . BankCheck::forLog($operation) . ', status '
+            . BankCheck::forLog((string)($params['status'] ?? ''))
+        );
         if (($params['status'] ?? '') !== '1') {
             return true;
         }
@@ -211,14 +232,18 @@ class Service
         switch ($operation) {
             case 'approved':
             case 'deposited':
-                $this->markPaid($payment);
-                break;
+                return $this->acceptPayment($payment);
             case 'reversed':
-                $this->markReversed($payment);
-                break;
+                if ($this->markReversed($payment)) {
+                    $this->log(
+                        modX::LOG_LEVEL_ERROR,
+                        "оплата {$mdOrder} заказа {$payment->get('order_id')} отменена в банке (reversed), "
+                        . $this->rub((int)$payment->get('amount'))
+                    );
+                }
+                return true;
             case 'refunded':
-                $this->changeStatus($payment, self::STATUS_REFUNDED, [self::STATUS_PAID]);
-                break;
+                return $this->acceptRefund($payment);
             case 'declinedByTimeout':
             case 'declinedCardpresent':
                 $this->changeStatus($payment, self::STATUS_DECLINED, [self::STATUS_REGISTERED]);
@@ -229,7 +254,7 @@ class Service
     }
 
     /**
-     * Возврат средств по оплаченному заказу.
+     * Возврат средств по оплаченному заказу; можно частями, пока не вернётся вся сумма.
      *
      * @param int $amount сумма в копейках
      * @param array $refundItems позиции корзины возврата — нужны, если корзина передавалась в банк
@@ -237,9 +262,13 @@ class Service
      */
     public function refund(msOrder $order, int $amount, array $refundItems = []): array
     {
-        $payment = $this->findPayment($order, [self::STATUS_PAID, self::STATUS_REFUNDED]);
+        $payment = $this->findPayment($order, [self::STATUS_PAID, self::STATUS_PARTIALLY_REFUNDED]);
         if (!$payment) {
             return $this->fail('msalfabank_err_payment_nf');
+        }
+        $refunded = (int)$payment->get('refunded_amount');
+        if (!BankCheck::canRefund($amount, (int)$payment->get('amount'), $refunded)) {
+            return $this->fail('msalfabank_err_refund_amount');
         }
 
         $params = ['orderId' => $payment->get('md_order'), 'amount' => $amount];
@@ -248,7 +277,7 @@ class Service
         }
         $result = $this->runOperation($payment, 'refund.do', $params);
         if ($result['ok']) {
-            $this->changeStatus($payment, self::STATUS_REFUNDED, [self::STATUS_PAID]);
+            $this->applyRefund($payment, $refunded + $amount);
         }
 
         return $result;
@@ -286,6 +315,9 @@ class Service
         if (!$payment) {
             return $this->fail('msalfabank_err_payment_nf');
         }
+        if ($amount < 0 || $amount > (int)$payment->get('amount')) {
+            return $this->fail('msalfabank_err_deposit_amount');
+        }
 
         return $this->runOperation(
             $payment,
@@ -294,29 +326,213 @@ class Service
         );
     }
 
-    protected function markPaid(msAlfaBankPayment $payment): void
+    /**
+     * Зачисление по уведомлению approved/deposited. Банк подтверждает оплату встречным запросом,
+     * затем попытка становится paid и заказ — оплаченным (settleOrder). Повтор уведомления
+     * по уже оплаченной попытке доводит статус заказа, если прошлый раз он не сменился.
+     *
+     * @return bool false — банку FAIL: банк не ответил или статус заказа не сменился
+     */
+    protected function acceptPayment(msAlfaBankPayment $payment): bool
     {
-        $this->changeStatus(
-            $payment,
-            self::STATUS_PAID,
-            [self::STATUS_REGISTERED],
-            (int)$this->getOption('status_paid', 2)
-        );
+        $mdOrder = $payment->get('md_order');
+        $wasPaid = $payment->get('status') === self::STATUS_PAID;
+        $from = [self::STATUS_REGISTERED, self::STATUS_DECLINED];
+        if (!$wasPaid && !in_array($payment->get('status'), $from, true)) {
+            $this->debug("оплата {$mdOrder}: статус {$payment->get('status')}, зачислять нечего");
+            return true;
+        }
+        if ($wasPaid && !$this->isOrderPayable((int)$payment->get('order_id'))) {
+            $this->debug("оплата {$mdOrder}: уже зачислена, заказ не ждёт оплаты");
+            return true;
+        }
+
+        $bank = $this->getBankStatus($payment);
+        if ($bank === null) {
+            return false;
+        }
+        $check = BankCheck::bankState($bank, (int)$payment->get('amount'), (bool)$this->getOption('two_stage'));
+        switch ($check['state']) {
+            case BankCheck::BANK_PENDING:
+                $this->debug("оплата {$mdOrder}: банк ещё не списал деньги ({$check['reason']})");
+                return true;
+            case BankCheck::BANK_NOT_PAID:
+                $this->log(
+                    modX::LOG_LEVEL_ERROR,
+                    "оплата {$mdOrder} заказа {$payment->get('order_id')}: уведомление об оплате, "
+                    . "но банк её не подтверждает ({$check['reason']})"
+                );
+                return true;
+            case BankCheck::BANK_MISMATCH:
+                if ($wasPaid || $this->changeStatus($payment, self::STATUS_ATTENTION, $from)) {
+                    $this->log(
+                        modX::LOG_LEVEL_ERROR,
+                        "оплата {$mdOrder} заказа {$payment->get('order_id')}: {$check['reason']}. "
+                        . 'Заказ не изменён, сверить с кабинетом банка'
+                    );
+                }
+                return true;
+        }
+
+        if (!$wasPaid) {
+            if (!$this->setStatus($payment, self::STATUS_PAID, $from)) {
+                /* параллельный запрос уже зачислил эту попытку и сам доведёт заказ */
+                return true;
+            }
+            $payment->set('status', self::STATUS_PAID);
+        }
+
+        return $this->settleOrder($payment, !$wasPaid);
     }
 
-    protected function markReversed(msAlfaBankPayment $payment): void
+    /**
+     * Заказ после зачисления попытки: «оплачен», если сумма покрывает заказ, заказ ждёт оплаты
+     * и других оплат по нему нет. Иначе — запись в журнал и событие со статусом решения
+     * (duplicate, underpaid, wrong_status); заказ не меняется.
+     *
+     * @param bool $fresh попытка зачислена этим уведомлением, а не прошлым
+     * @return bool false — статус заказа не сменился, банку FAIL
+     */
+    protected function settleOrder(msAlfaBankPayment $payment, bool $fresh): bool
     {
-        $this->changeStatus(
+        $orderId = (int)$payment->get('order_id');
+        /** @var msOrder|null $order */
+        $order = $this->modx->getObject('msOrder', $orderId, false);
+        if (!$order) {
+            $this->log(modX::LOG_LEVEL_ERROR, "оплата {$payment->get('md_order')}: заказ {$orderId} не найден");
+            return true;
+        }
+        $statusPaid = (int)$this->getOption('status_paid', 2);
+        $cost = $this->toKopecks($order->get('cost'));
+        $decision = BankCheck::orderDecision(
+            (int)$payment->get('amount'),
+            $cost,
+            (int)$order->get('status'),
+            $this->getPayableStatuses(),
+            $statusPaid,
+            $this->hasOtherPaid($payment)
+        );
+
+        switch ($decision) {
+            case BankCheck::ORDER_SET_PAID:
+                if ($statusPaid) {
+                    if (!$this->changeOrderStatus($orderId, $statusPaid)) {
+                        return false;
+                    }
+                } elseif (!$fresh) {
+                    return true;
+                }
+                $this->fireStatusEvent($payment, self::STATUS_PAID);
+                return true;
+            case BankCheck::ORDER_ALREADY_PAID:
+                if ($fresh) {
+                    $this->fireStatusEvent($payment, self::STATUS_PAID);
+                }
+                return true;
+        }
+
+        if ($fresh) {
+            $reasons = [
+                BankCheck::ORDER_DUPLICATE => 'по заказу уже есть другая оплата — вторая оплата, вернуть покупателю',
+                BankCheck::ORDER_UNDERPAID => 'оплачено меньше суммы заказа ' . $this->rub($cost),
+                BankCheck::ORDER_WRONG_STATUS => "заказ в статусе {$order->get('status')}, оплату не ждёт",
+            ];
+            $this->log(
+                modX::LOG_LEVEL_ERROR,
+                "оплата {$payment->get('md_order')} заказа {$orderId} на " . $this->rub((int)$payment->get('amount'))
+                . ": {$reasons[$decision]}. Статус заказа не изменён"
+            );
+            $this->fireStatusEvent($payment, $decision);
+        }
+
+        return true;
+    }
+
+    /**
+     * Возврат по уведомлению refunded: сумму возврата сообщает встречный запрос в банк.
+     *
+     * @return bool false — банк не ответил, банку FAIL
+     */
+    protected function acceptRefund(msAlfaBankPayment $payment): bool
+    {
+        if (!in_array($payment->get('status'), [self::STATUS_PAID, self::STATUS_PARTIALLY_REFUNDED], true)) {
+            $this->debug("оплата {$payment->get('md_order')}: статус {$payment->get('status')}, возврат не учтён");
+            return true;
+        }
+        $bank = $this->getBankStatus($payment);
+        if ($bank === null) {
+            return false;
+        }
+        $refunded = BankCheck::refundedAmount($bank);
+        if ($refunded === null) {
+            $this->log(
+                modX::LOG_LEVEL_ERROR,
+                "оплата {$payment->get('md_order')}: банк не сообщил сумму возврата, учтена вся сумма оплаты"
+            );
+            $refunded = (int)$payment->get('amount');
+        }
+        $this->applyRefund($payment, $refunded);
+
+        return true;
+    }
+
+    /**
+     * Учёт возврата: сумма только растёт, полный возврат — refunded, частичный — partially_refunded.
+     * Статус заказа не меняется: что делать с заказом, решает менеджер.
+     *
+     * @param int $refunded возвращено всего, коп.
+     */
+    protected function applyRefund(msAlfaBankPayment $payment, int $refunded): bool
+    {
+        $amount = (int)$payment->get('amount');
+        $refunded = min($refunded, $amount);
+        $status = $refunded >= $amount ? self::STATUS_REFUNDED : self::STATUS_PARTIALLY_REFUNDED;
+        $table = $this->modx->getTableName('msAlfaBankPayment');
+        $stmt = $this->modx->prepare(
+            "UPDATE {$table} SET `status` = ?, `refunded_amount` = ?, `updated_at` = ?"
+            . ' WHERE `id` = ? AND `status` IN (?, ?) AND `refunded_amount` < ?'
+        );
+        $done = $stmt && $stmt->execute([
+            $status,
+            $refunded,
+            date('Y-m-d H:i:s'),
+            (int)$payment->get('id'),
+            self::STATUS_PAID,
+            self::STATUS_PARTIALLY_REFUNDED,
+            $refunded,
+        ]) && $stmt->rowCount() === 1;
+        if (!$done) {
+            return false;
+        }
+
+        $payment->set('status', $status);
+        $payment->set('refunded_amount', $refunded);
+        $this->log(
+            modX::LOG_LEVEL_ERROR,
+            "возврат по оплате {$payment->get('md_order')} заказа {$payment->get('order_id')}: всего возвращено "
+            . $this->rub($refunded) . ' из ' . $this->rub($amount)
+        );
+        $this->fireStatusEvent($payment, $status);
+
+        return true;
+    }
+
+    /**
+     * Отмена оплаты в банке. Статус заказа (status_canceled) меняется, только если других
+     * оплат по заказу нет: отмена лишней второй оплаты не отменяет оплаченный заказ.
+     */
+    protected function markReversed(msAlfaBankPayment $payment): bool
+    {
+        return $this->changeStatus(
             $payment,
             self::STATUS_REVERSED,
             [self::STATUS_PAID],
-            (int)$this->getOption('status_canceled', 0)
+            $this->hasOtherPaid($payment) ? 0 : (int)$this->getOption('status_canceled', 0)
         );
     }
 
     /**
-     * Переход статуса оплаты, затем статус заказа (если задан) и событие msAlfaBankOnPaymentStatus
-     * с параметрами payment, order, status.
+     * Переход статуса оплаты, затем статус заказа (если задан) и событие msAlfaBankOnPaymentStatus.
      *
      * @param string[] $from статусы, из которых переход разрешён
      * @param int $orderStatus статус заказа miniShop2 после перехода; 0 — не менять
@@ -332,17 +548,98 @@ class Service
             return false;
         }
         $payment->set('status', $status);
-        $orderId = (int)$payment->get('order_id');
         if ($orderStatus) {
-            $this->changeOrderStatus($orderId, $orderStatus);
+            $this->changeOrderStatus((int)$payment->get('order_id'), $orderStatus);
         }
-        $this->invokeEvent('msAlfaBankOnPaymentStatus', [
-            'payment' => $payment,
-            'order' => $this->modx->getObject('msOrder', $orderId, false),
-            'status' => $status,
-        ]);
+        $this->fireStatusEvent($payment, $status);
 
         return true;
+    }
+
+    /**
+     * Событие msAlfaBankOnPaymentStatus: payment, order, status — статус попытки
+     * или решение по заказу (duplicate, underpaid, wrong_status).
+     */
+    protected function fireStatusEvent(msAlfaBankPayment $payment, string $status): void
+    {
+        $this->invokeEvent('msAlfaBankOnPaymentStatus', [
+            'payment' => $payment,
+            'order' => $this->modx->getObject('msOrder', (int)$payment->get('order_id'), false),
+            'status' => $status,
+        ]);
+    }
+
+    /**
+     * Ответ банка на getOrderStatusExtended.do; null — банк не ответил (записано в журнал).
+     */
+    protected function getBankStatus(msAlfaBankPayment $payment): ?array
+    {
+        $response = $this->getClient()->request('getOrderStatusExtended.do', ['orderId' => $payment->get('md_order')]);
+        if (!$response['ok']) {
+            $this->log(
+                modX::LOG_LEVEL_ERROR,
+                "оплата {$payment->get('md_order')}: банк не ответил на запрос статуса: {$response['error']}"
+            );
+            return null;
+        }
+
+        return $response['body'];
+    }
+
+    /** По заказу есть другая попытка, по которой деньги дошли до магазина */
+    protected function hasOtherPaid(msAlfaBankPayment $payment): bool
+    {
+        return (bool)$this->modx->getCount('msAlfaBankPayment', [
+            'order_id' => $payment->get('order_id'),
+            'id:!=' => $payment->get('id'),
+            'status:IN' => self::PAID_STATUSES,
+        ]);
+    }
+
+    protected function isOrderPayable(int $orderId): bool
+    {
+        /** @var msOrder|null $order */
+        $order = $this->modx->getObject('msOrder', $orderId, false);
+
+        return $order && in_array((int)$order->get('status'), $this->getPayableStatuses(), true);
+    }
+
+    /**
+     * Перед новой формой закрыть в банке прежние неоплаченные этого заказа, чтобы покупатель
+     * не оплатил обе. Форма, которую банк уже не примет (вышел срок), не трогается.
+     *
+     * @return string ключ лексикона ошибки; пусто — можно регистрировать новую форму
+     */
+    protected function closePreviousForms(msOrder $order): string
+    {
+        $lifetime = (int)$this->getOption('session_timeout', 1200);
+        $payments = $this->modx->getCollection('msAlfaBankPayment', [
+            'order_id' => $order->get('id'),
+            'status' => self::STATUS_REGISTERED,
+            'created_at:>' => date('Y-m-d H:i:s', time() - $lifetime),
+        ], false);
+        /** @var msAlfaBankPayment $payment */
+        foreach ($payments as $payment) {
+            $bank = $this->getBankStatus($payment);
+            $bankStatus = $bank !== null && isset($bank['orderStatus']) ? (int)$bank['orderStatus'] : null;
+            if ($bankStatus === self::BANK_STATUS_APPROVED || $bankStatus === self::BANK_STATUS_DEPOSITED) {
+                $this->log(
+                    modX::LOG_LEVEL_ERROR,
+                    "заказ {$order->get('id')}: прежняя форма {$payment->get('md_order')} уже оплачена, "
+                    . 'новая не создана — ждём уведомление банка'
+                );
+                return 'msalfabank_err_already_paid';
+            }
+            if ($bankStatus !== null && $bankStatus !== self::BANK_STATUS_REGISTERED) {
+                continue;
+            }
+            $result = $this->runOperation($payment, 'decline.do', ['orderId' => $payment->get('md_order')]);
+            if ($result['ok']) {
+                $this->changeStatus($payment, self::STATUS_DECLINED, [self::STATUS_REGISTERED]);
+            }
+        }
+
+        return '';
     }
 
     /**
@@ -369,12 +666,15 @@ class Service
         return $done;
     }
 
-    protected function changeOrderStatus(int $orderId, int $status): void
+    protected function changeOrderStatus(int $orderId, int $status): bool
     {
         $result = $this->getMiniShop2()->changeOrderStatus($orderId, $status);
         if ($result !== true) {
             $this->log(modX::LOG_LEVEL_ERROR, "заказ {$orderId}: статус {$status} не установлен: {$result}");
+            return false;
         }
+
+        return true;
     }
 
     /**
@@ -612,6 +912,12 @@ class Service
     protected function toKopecks($value): int
     {
         return (int)round((float)$value * 100);
+    }
+
+    /** Сумма для журнала: 1846000 → «18 460,00 ₽» */
+    protected function rub(int $kopecks): string
+    {
+        return number_format($kopecks / 100, 2, ',', ' ') . ' ₽';
     }
 
     protected function getClient(): Client

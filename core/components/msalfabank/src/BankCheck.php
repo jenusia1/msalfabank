@@ -34,8 +34,9 @@ final class BankCheck
     private const STATUS_APPROVED = 1;
     private const STATUS_DEPOSITED = 2;
 
-    /** Код рубля ISO 4217 */
+    /** Код рубля ISO 4217: 643; банк (в том числе тестовый шлюз) может отдать и прежний 810 */
     private const CURRENCY_RUB = '643';
+    private const CURRENCIES_RUB = [self::CURRENCY_RUB, '810'];
 
     /** Номер заказа в банке (mdOrder) — UUID */
     private const MD_ORDER_PATTERN = '/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z/i';
@@ -62,7 +63,7 @@ final class BankCheck
         }
 
         $currency = (string)($body['currency'] ?? self::CURRENCY_RUB);
-        if ($currency !== self::CURRENCY_RUB) {
+        if (!in_array($currency, self::CURRENCIES_RUB, true)) {
             return self::state(self::BANK_MISMATCH, "валюта {$currency}");
         }
         $paid = self::paidAmount($body, $status);

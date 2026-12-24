@@ -30,6 +30,11 @@ class BankCheckTest extends TestCase
         $this->assertBank(BankCheck::BANK_MISMATCH, $this->bank(2, self::AMOUNT - 100));
     }
 
+    public function testOldRubleCodeIsPaid(): void
+    {
+        $this->assertBank(BankCheck::BANK_PAID, ['currency' => '810'] + $this->bank(2, self::AMOUNT));
+    }
+
     public function testOtherCurrencyIsMismatch(): void
     {
         $this->assertBank(BankCheck::BANK_MISMATCH, ['currency' => '840'] + $this->bank(2, self::AMOUNT));

@@ -33,6 +33,9 @@ class Signature
         return $this->secret !== '' || $this->publicKey !== '';
     }
 
+    /**
+     * @param array<string, mixed> $params
+     */
     public function verify(array $params): bool
     {
         if (!$this->isConfigured() || array_filter($params, 'is_array')) {
@@ -48,10 +51,10 @@ class Signature
             return hash_equals(hash_hmac('sha256', $data, $this->secret), $checksum);
         }
 
-        $signature = ctype_xdigit($checksum) && strlen($checksum) % 2 === 0 ? hex2bin($checksum) : false;
-        if ($signature === false) {
+        if (!ctype_xdigit($checksum) || strlen($checksum) % 2 !== 0) {
             return false;
         }
+        $signature = (string)hex2bin($checksum);
         foreach ([OPENSSL_ALGO_SHA512, OPENSSL_ALGO_SHA256] as $algorithm) {
             if (openssl_verify($data, $signature, $this->publicKey, $algorithm) === 1) {
                 return true;
@@ -61,6 +64,9 @@ class Signature
         return false;
     }
 
+    /**
+     * @param array<string, mixed> $params
+     */
     private function buildData(array $params): string
     {
         unset($params['checksum'], $params['sign_alias']);

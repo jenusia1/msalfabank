@@ -19,7 +19,9 @@
 - `assets/components/msalfabank/notification.php` — приёмник уведомлений банка.
 - `modxbuilder/` — сборщик пакета: `tools/` — общий modxbuilder, `msalfabank/build/` —
   конфиг, настройки, резолверы.
-- `tests/`, `phpunit.xml`, `composer.json` в корне — тесты без MODX.
+- `tests/`, `phpunit.xml`, `phpstan.neon.dist`, `infection.json.dist`, `composer.json` в корне —
+  проверки без MODX; `tests/Db/`, `phpstan.db.neon.dist`, `infection.db.json.dist`, `bin/test-db.sh` —
+  проверки с настоящей базой.
 
 ## Сборка
 
@@ -52,11 +54,52 @@ docker compose run --rm -e MODX_ROOT=/var/www/public_html/ \
 mxPackages — `mxpackages add msAlfaBank --file=/путь/msalfabank-<версия>.transport.zip`
 на стенде, затем реестр в git сайта. Через установщик админки на стенд и прод не ставить.
 
-## Тесты
+## Проверки
 
 ```bash
-composer install          # PHPUnit в /vendor корня, в пакет не едет
-vendor/bin/phpunit
+composer install          # PHPUnit, PHPStan, Infection, xPDO 2.8.3 в /vendor корня, в пакет не едут
+composer test             # PHPUnit без базы
+composer test-db          # PHPUnit с базой: bin/test-db.sh, нужен Docker
+composer phpstan          # PHPStan, уровень 8 (phpstan.neon.dist)
+composer infection        # мутационные тесты, нужен pcov или xdebug; отчёт — build/infection.log
 ```
 
-Без локального composer: `docker run --rm -u "$(id -u):$(id -g)" -e COMPOSER_HOME=/tmp/composer -v "$PWD":/app -w /app composer:2 install`.
+Основные тесты (`tests/`) не поднимают MODX и БД: `tests/Support/modx-stubs.php` — заглушки
+классов MODX и miniShop2, `TestService` хранит попытки и заказы в памяти (заменяет методы
+раздела «Хранение» сервиса и повторяет условия их UPDATE), `FakeClient` отвечает за банк.
+Номера П… в `tests/ServiceTest.php` — пункты чек-листа приёмки. Infection требует не ниже
+MSI 70% и Covered MSI 81% (`infection.json.dist`); выжившие мутанты — в основном журнал
+и приведения типов.
+
+Тесты с базой (`tests/Db/`) — настоящий xPDO 2.8.3 (как в MODX 2.8.3; в composer — из тега
+GitHub, на packagist только xPDO 3) и временная MariaDB или MySQL 8 в Docker:
+- `StorageTest` — SQL раздела «Хранение»: каждый UPDATE срабатывает один раз и только из
+  разрешённого состояния; блокировка `GET_LOCK` между соединениями и её снятие при обрыве;
+- `ParallelNotificationTest` — П8 (пять одинаковых уведомлений одновременно) и П9 (две формы
+  по два уведомления) отдельными процессами PHP (`tests/Db/worker.php`): заказ проводится
+  один раз, одно событие;
+- `ResolverTest` — П13: установка, обновление с beta1 и beta3, повторное обновление, сбой
+  добавления поля и сбой отметки прежних оплат (поле удаляется, установка прерывается).
+
+```bash
+bin/test-db.sh            # MariaDB (latest)
+bin/test-db.sh mysql:8    # MySQL 8
+```
+
+Скрипт сам поднимает и удаляет контейнеры; базу сайта не трогает. Запрос curl к настоящему
+шлюзу (`Client::request`) проверяется на стенде.
+
+Через Docker без локального PHP:
+
+```bash
+docker run --rm -u "$(id -u):$(id -g)" -e COMPOSER_HOME=/tmp/composer -v "$PWD":/app -w /app composer:2 install
+docker run --rm -v "$PWD":/app -w /app php:7.4-cli vendor/bin/phpunit
+docker run --rm -v "$PWD":/app -w /app php:7.4-cli php -d memory_limit=1G vendor/bin/phpstan analyse --no-progress
+docker run --rm -v "$PWD":/app -w /app php:7.4-cli php -d memory_limit=1G vendor/bin/phpstan analyse \
+  -c phpstan.db.neon.dist --no-progress
+docker run --rm -v "$PWD":/app -w /app php:7.4-cli sh -c \
+  'pecl install pcov && docker-php-ext-enable pcov && vendor/bin/infection --threads=4 --no-progress'
+```
+
+Стиль — PSR-12 (`phpcs --standard=PSR12`), кроме заглушек MODX (`tests/Support/modx-stubs.php`,
+`tests/Db/modx-stubs.php`) и обработчика оплаты: имена их классов задают MODX и miniShop2.

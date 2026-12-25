@@ -2,15 +2,21 @@
 <!--
     Тесты живут в корне репозитория, а не внутри core/components/msalfabank/:
     сборщик копирует каталог компонента в пакет целиком.
+    Здесь — тесты без MODX и базы; с базой — tests/Db/phpunit.xml.dist (bin/test-db.sh).
 -->
-<phpunit bootstrap="vendor/autoload.php"
+<phpunit bootstrap="tests/bootstrap.php"
          colors="true"
          convertErrorsToExceptions="true"
          convertNoticesToExceptions="true"
          convertWarningsToExceptions="true">
+    <php>
+        <!-- без php.ini PHP 7.4 не сообщает notice: обращение к несуществующему ключу прошло бы молча -->
+        <ini name="error_reporting" value="-1"/>
+    </php>
     <testsuites>
         <testsuite name="msAlfaBank">
             <directory>tests</directory>
+            <exclude>tests/Db</exclude>
         </testsuite>
     </testsuites>
 </phpunit>

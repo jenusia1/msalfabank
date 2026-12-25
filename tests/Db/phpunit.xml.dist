@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Проверки с настоящей базой MySQL/MariaDB и xPDO 2.8.3 (как в MODX 2.8.3): запросы раздела
+    «Хранение», блокировка заказа, параллельные уведомления (отдельные процессы), обновление таблицы.
+    База — пустая тестовая: таблицы пересоздаются. Подключение — переменные окружения
+    MSALFABANK_DB_DSN, MSALFABANK_DB_USER, MSALFABANK_DB_PASS. Запуск — bin/test-db.sh (README, «Проверки»).
+    Конфиг лежит в tests/Db: так его находит и Infection (infection.db.json.dist).
+-->
+<phpunit bootstrap="bootstrap.php"
+         colors="true"
+         convertErrorsToExceptions="true"
+         convertNoticesToExceptions="true"
+         convertWarningsToExceptions="true">
+    <php>
+        <ini name="error_reporting" value="-1"/>
+    </php>
+    <testsuites>
+        <testsuite name="msAlfaBank-db">
+            <directory>.</directory>
+        </testsuite>
+    </testsuites>
+    <coverage>
+        <include>
+            <directory suffix=".php">../../core/components/msalfabank/src</directory>
+        </include>
+    </coverage>
+</phpunit>

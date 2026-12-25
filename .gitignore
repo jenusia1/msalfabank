@@ -9,7 +9,8 @@
 # core/components/msalfabank/vendor/ НЕ игнорируется: автозагрузчик едет в пакет.
 /vendor/
 /composer.lock
-/.phpunit.result.cache
+.phpunit.result.cache
+/build/
 
 # Локальный мусор
 *.log

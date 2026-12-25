@@ -1,0 +1,17 @@
+{
+    "$schema": "vendor/infection/infection/resources/schema.json",
+    "source": {
+        "directories": ["core/components/msalfabank/src"]
+    },
+    "phpUnit": {
+        "configDir": "tests/Db"
+    },
+    "logs": {
+        "text": "build/infection-db.log",
+        "summary": "build/infection-db-summary.log"
+    },
+    "mutators": {
+        "@default": true,
+        "ProtectedVisibility": false
+    }
+}

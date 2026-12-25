@@ -16,6 +16,20 @@ class Client
 {
     private const TIMEOUT = 30;
     private const CONNECT_TIMEOUT = 10;
+    /** Поля ответа банка, которые попадают в отладочный журнал */
+    private const LOG_FIELDS = [
+        'errorCode',
+        'errorMessage',
+        'orderId',
+        'formUrl',
+        'orderNumber',
+        'orderStatus',
+        'actionCode',
+        'actionCodeDescription',
+        'amount',
+        'currency',
+        'paymentAmountInfo',
+    ];
 
     /** @var modX */
     private $modx;
@@ -42,7 +56,8 @@ class Client
 
     /**
      * @param string $method метод шлюза, например register.do
-     * @return array{ok: bool, httpCode: int, body: array, error: string}
+     * @param array<string, mixed> $params
+     * @return array{ok: bool, httpCode: int, body: array<string, mixed>, error: string}
      *         ok — запрос обработан шлюзом без ошибки (errorCode 0 или отсутствует)
      */
     public function request(string $method, array $params): array
@@ -79,16 +94,35 @@ class Client
             $this->modx->log(
                 modX::LOG_LEVEL_ERROR,
                 "[msAlfaBank] debug: {$method} " . json_encode($this->maskForLog($params), JSON_UNESCAPED_UNICODE)
-                . " → HTTP {$httpCode} " . (is_string($raw) ? $raw : $curlError)
+                . " → HTTP {$httpCode} "
+                . ($body ? json_encode(self::bodyForLog($body), JSON_UNESCAPED_UNICODE) : $error)
             );
         }
 
         return ['ok' => $error === '', 'httpCode' => $httpCode, 'body' => $body, 'error' => $error];
     }
 
-    /** Параметры запроса для лога: без пароля и контактов покупателя */
+    /**
+     * Ответ банка для лога: только поля состояния. Данные карты, плательщика и его IP банк
+     * отдаёт в том же ответе — в журнал они не попадают.
+     *
+     * @param array<string, mixed> $body
+     * @return array<string, mixed>
+     */
+    public static function bodyForLog(array $body): array
+    {
+        return array_intersect_key($body, array_flip(self::LOG_FIELDS));
+    }
+
+    /**
+     * Параметры запроса для лога: без логина, пароля и контактов покупателя
+     *
+     * @param array<string, mixed> $params
+     * @return array<string, mixed>
+     */
     private function maskForLog(array $params): array
     {
+        $params['userName'] = '***';
         $params['password'] = '***';
         if (isset($params['orderBundle']['customerDetails'])) {
             $params['orderBundle']['customerDetails'] = '***';
@@ -99,6 +133,7 @@ class Client
 
     /**
      * @param string|bool $raw
+     * @param array<string, mixed> $body
      */
     private function getError($raw, int $httpCode, string $curlError, array $body): string
     {
@@ -109,7 +144,7 @@ class Client
             return 'HTTP ' . $httpCode;
         }
         if (!$body) {
-            return 'ответ не JSON: ' . mb_substr($raw, 0, 200);
+            return 'ответ не JSON: ' . mb_substr((string)$raw, 0, 200);
         }
         if (!empty($body['errorCode'])) {
             return $body['errorCode'] . ': ' . ($body['errorMessage'] ?? '');

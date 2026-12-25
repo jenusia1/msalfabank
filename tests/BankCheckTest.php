@@ -50,9 +50,12 @@ class BankCheckTest extends TestCase
         $this->assertBank(BankCheck::BANK_PENDING, $this->bank(1, self::AMOUNT));
     }
 
-    public function testApprovedTwoStageIsPaid(): void
+    /** Двухстадийная: блокировка — холд, не оплата; сумма и валюта проверяются так же */
+    public function testApprovedTwoStageIsHeld(): void
     {
-        $this->assertBank(BankCheck::BANK_PAID, $this->bank(1, self::AMOUNT), true);
+        $this->assertBank(BankCheck::BANK_HELD, $this->bank(1, self::AMOUNT), true);
+        $this->assertBank(BankCheck::BANK_MISMATCH, $this->bank(1, self::AMOUNT - 1), true);
+        $this->assertBank(BankCheck::BANK_PAID, $this->bank(2, self::AMOUNT), true);
     }
 
     /**
@@ -63,6 +66,9 @@ class BankCheckTest extends TestCase
         $this->assertBank(BankCheck::BANK_NOT_PAID, $this->bank($status, self::AMOUNT));
     }
 
+    /**
+     * @return array<string, array{int}>
+     */
     public function notPaidStatuses(): array
     {
         return ['reversed' => [3], 'refunded' => [4], 'acs' => [5], 'declined' => [6]];
@@ -142,9 +148,76 @@ class BankCheckTest extends TestCase
     {
         $this->assertSame('a b', BankCheck::forLog("a\r\nb"));
         $this->assertSame(65, mb_strlen(BankCheck::forLog(str_repeat('я', 6000))));
+        $this->assertSame(str_repeat('я', 64), BankCheck::forLog(str_repeat('я', 64)));
+        $this->assertSame(str_repeat('я', 3) . '…', BankCheck::forLog(str_repeat('я', 4), 3));
+        $this->assertSame('ff', BankCheck::forLog("\xff"));
         $this->assertStringNotContainsString("\n", BankCheck::forLog("x\n[2026-12-24] (ERROR) поддельная строка"));
     }
 
+    public function testCanWaitForDepositOnlyOnOneStageHold(): void
+    {
+        $this->assertTrue(BankCheck::canWaitForDeposit('approved', ['orderStatus' => 1]));
+        $this->assertTrue(BankCheck::canWaitForDeposit('approved', ['orderStatus' => '1']));
+        $this->assertFalse(BankCheck::canWaitForDeposit('deposited', ['orderStatus' => 1]));
+        $this->assertFalse(BankCheck::canWaitForDeposit('deposited', ['orderStatus' => 0]));
+        $this->assertFalse(BankCheck::canWaitForDeposit('approved', ['orderStatus' => 0]));
+        $this->assertFalse(BankCheck::canWaitForDeposit('approved', []));
+    }
+
+    public function testIsDuplicateNumber(): void
+    {
+        $this->assertTrue(BankCheck::isDuplicateNumber(['errorCode' => '1']));
+        $this->assertTrue(BankCheck::isDuplicateNumber(['errorCode' => 1]));
+        $this->assertFalse(BankCheck::isDuplicateNumber(['errorCode' => '0']));
+        $this->assertFalse(BankCheck::isDuplicateNumber(['errorCode' => '7']));
+        $this->assertFalse(BankCheck::isDuplicateNumber([]));
+    }
+
+    public function testStatusAsStringFromBank(): void
+    {
+        $body = $this->bank(2, self::AMOUNT);
+        $body['orderStatus'] = '2';
+        $body['currency'] = 643;
+        $this->assertBank(BankCheck::BANK_PAID, $body);
+
+        $body['orderStatus'] = '1';
+        $this->assertBank(BankCheck::BANK_PENDING, $body);
+    }
+
+    public function testRefundedAmountAsString(): void
+    {
+        $this->assertSame(500, BankCheck::refundedAmount(['paymentAmountInfo' => ['refundedAmount' => '500']]));
+        $this->assertNull(BankCheck::refundedAmount(['paymentAmountInfo' => 'x']));
+        $this->assertNull(BankCheck::refundedAmount(['paymentAmountInfo' => []]));
+        $this->assertNull(BankCheck::refundedAmount([]));
+    }
+
+    /** Без paymentAmountInfo (или с нечисловой суммой в нём) — сумма заказа в банке */
+    public function testPaidAmountFallsBackToOrderAmount(): void
+    {
+        $this->assertBank(BankCheck::BANK_PAID, ['orderStatus' => 2, 'amount' => self::AMOUNT, 'currency' => '643']);
+        $this->assertBank(BankCheck::BANK_PAID, [
+            'orderStatus' => 2,
+            'amount' => self::AMOUNT,
+            'paymentAmountInfo' => ['depositedAmount' => 'нет'],
+        ]);
+        $this->assertBank(BankCheck::BANK_MISMATCH, ['orderStatus' => 2, 'amount' => self::AMOUNT - 1]);
+        $this->assertSame(
+            BankCheck::BANK_PAID,
+            BankCheck::bankState(['orderStatus' => 2], 0, false)['state'],
+            'нет ни суммы, ни paymentAmountInfo — 0'
+        );
+    }
+
+    public function testForLogHexAndCutPosition(): void
+    {
+        $this->assertSame(str_repeat('ff', 32), BankCheck::forLog(str_repeat("\xff", 40)));
+        $this->assertSame('abc…', BankCheck::forLog('abcd', 3));
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
     private function bank(int $status, int $amount): array
     {
         $key = $status === 1 ? 'approvedAmount' : 'depositedAmount';
@@ -158,13 +231,16 @@ class BankCheckTest extends TestCase
         ];
     }
 
+    /**
+     * @param array<string, mixed> $body
+     */
     private function assertBank(string $expected, array $body, bool $twoStage = false): void
     {
         $result = BankCheck::bankState($body, self::AMOUNT, $twoStage);
         $this->assertSame($expected, $result['state'], $result['reason']);
     }
 
-    private function decision(int $orderCost, int $orderStatus, bool $otherPaid = false): string
+    private function decision(int $orderCost, int $orderStatus, bool $otherSettled = false): string
     {
         return BankCheck::orderDecision(
             self::AMOUNT,
@@ -172,7 +248,7 @@ class BankCheckTest extends TestCase
             $orderStatus,
             self::PAYABLE,
             self::STATUS_PAID,
-            $otherPaid
+            $otherSettled
         );
     }
 }

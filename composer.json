@@ -1,9 +1,26 @@
 {
   "name": "jenusia1/msalfabank-dev",
-  "description": "Инструменты разработки msAlfaBank: тесты без поднятия MODX",
+  "description": "Инструменты разработки msAlfaBank: тесты без поднятия MODX, PHPStan, Infection",
   "type": "project",
   "license": "GPL-2.0-or-later",
+  "repositories": [
+    {
+      "type": "package",
+      "package": {
+        "name": "modxcms/xpdo",
+        "version": "2.8.3",
+        "description": "xPDO 2 из MODX 2.8.3 — для проверок с базой (на packagist только xPDO 3)",
+        "dist": {
+          "url": "https://github.com/modxcms/xpdo/archive/refs/tags/v2.8.3-pl.zip",
+          "type": "zip"
+        }
+      }
+    }
+  ],
   "require-dev": {
+    "infection/infection": "^0.26 || ^0.25",
+    "modxcms/xpdo": "2.8.3",
+    "phpstan/phpstan": "^1.10",
     "phpunit/phpunit": "^9.6"
   },
   "autoload-dev": {
@@ -14,9 +31,18 @@
       "core/components/msalfabank/vendor/autoload.php"
     ]
   },
+  "scripts": {
+    "test": "phpunit",
+    "test-db": "bin/test-db.sh",
+    "phpstan": "phpstan analyse --no-progress",
+    "infection": "infection --threads=4 --show-mutations --no-progress"
+  },
   "config": {
     "platform": {
       "php": "7.4.33"
+    },
+    "allow-plugins": {
+      "infection/extension-installer": true
     },
     "sort-packages": true
   },

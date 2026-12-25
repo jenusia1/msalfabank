@@ -1,0 +1,14 @@
+# PHPStan: код пакета и тестовые помощники. Классы MODX и miniShop2 — заглушки tests/Support/modx-stubs.php.
+# Тесты с базой (tests/Db) и резолвер таблицы работают с настоящим xPDO — phpstan.db.neon.dist.
+parameters:
+    # 9 не берём: поля xPDOObject::get() — mixed, уровень 9 требует приводить каждое
+    level: 8
+    phpVersion: 70433
+    paths:
+        - core/components/msalfabank/src
+        - core/components/msalfabank/handlers
+        - tests
+    excludePaths:
+        - tests/Db
+    bootstrapFiles:
+        - tests/Support/modx-stubs.php

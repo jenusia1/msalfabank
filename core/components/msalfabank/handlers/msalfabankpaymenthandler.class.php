@@ -16,7 +16,7 @@ if (!class_exists('msPaymentInterface')) {
 class msAlfaBankPaymentHandler extends msPaymentHandler implements msPaymentInterface
 {
     /**
-     * @return array|string
+     * @return array<string, mixed>|string
      */
     public function send(msOrder $order)
     {

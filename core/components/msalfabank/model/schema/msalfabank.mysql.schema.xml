@@ -10,6 +10,8 @@
         <field key="refunded_amount" dbtype="int" precision="10" attributes="unsigned" phptype="integer" null="false" default="0"/>
         <field key="form_url" dbtype="varchar" precision="512" phptype="string" null="false" default=""/>
         <field key="status" dbtype="varchar" precision="20" phptype="string" null="false" default="registered"/>
+        <!-- Итог зачисления: set_paid, duplicate, already_paid, underpaid, wrong_status, legacy; пусто — не решён (1.0.0-beta4) -->
+        <field key="settled" dbtype="varchar" precision="20" phptype="string" null="false" default=""/>
         <field key="created_at" dbtype="datetime" phptype="datetime" null="true"/>
         <field key="updated_at" dbtype="datetime" phptype="datetime" null="true"/>
 

@@ -1,0 +1,14 @@
+# PHPStan для тестов с базой: настоящий xPDO 2.8.3 и модель пакета, без заглушек MODX.
+# Файлы только разбираются (scan), не выполняются: подключение к базе не нужно.
+parameters:
+    level: 8
+    phpVersion: 70433
+    paths:
+        - tests/Db
+        - modxbuilder/msalfabank/build/resolvers/resolver.tables.php
+    scanFiles:
+        - tests/Db/bootstrap.php
+        - tests/Db/modx-stubs.php
+    scanDirectories:
+        - vendor/modxcms/xpdo/xpdo
+        - core/components/msalfabank/model

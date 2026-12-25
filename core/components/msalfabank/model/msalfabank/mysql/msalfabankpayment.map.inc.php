@@ -16,6 +16,7 @@ $xpdo_meta_map['msAlfaBankPayment'] = [
         'refunded_amount' => 0,
         'form_url' => '',
         'status' => 'registered',
+        'settled' => '',
         'created_at' => null,
         'updated_at' => null,
     ],
@@ -71,6 +72,13 @@ $xpdo_meta_map['msAlfaBankPayment'] = [
             'phptype' => 'string',
             'null' => false,
             'default' => 'registered',
+        ],
+        'settled' => [
+            'dbtype' => 'varchar',
+            'precision' => '20',
+            'phptype' => 'string',
+            'null' => false,
+            'default' => '',
         ],
         'created_at' => [
             'dbtype' => 'datetime',

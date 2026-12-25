@@ -24,7 +24,7 @@ $buildConfig = [
     // Имя каталога и пространства имён
     'package_name' => 'msalfabank',
     'package_version' => '1.0.0',
-    'package_release' => 'beta3',
+    'package_release' => 'beta4',
 
     'modx_root' => $modxRoot,
     'builder_root' => $root . 'modxbuilder/',

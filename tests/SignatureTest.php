@@ -82,6 +82,19 @@ PEM;
         $this->assertFalse($signature->verify($this->hmacParams()));
     }
 
+    /** Ключи из настроек часто вставляют с пробелом или переводом строки */
+    public function testKeysAreTrimmed(): void
+    {
+        $this->assertTrue((new Signature(' ' . self::HMAC_KEY . "\n", ''))->verify($this->hmacParams()));
+        $this->assertFalse((new Signature(" \n", "  \n"))->isConfigured());
+        $this->assertTrue((new Signature('', "\n" . self::RSA_PUBLIC_KEY . "\n"))->verify($this->rsaParams()));
+    }
+
+    public function testRsaChecksumOddLength(): void
+    {
+        $this->assertFalse($this->rsa()->verify(['checksum' => 'abc'] + $this->rsaParams()));
+    }
+
     private function rsa(): Signature
     {
         return new Signature('', self::RSA_PUBLIC_KEY);
@@ -92,6 +105,9 @@ PEM;
         return new Signature(self::HMAC_KEY, '');
     }
 
+    /**
+     * @return array<string, string>
+     */
     private function rsaParams(): array
     {
         return [
@@ -110,6 +126,9 @@ PEM;
         ];
     }
 
+    /**
+     * @return array<string, string>
+     */
     private function hmacParams(): array
     {
         return [
